@@ -5,6 +5,8 @@ import { rateLimit } from "express-rate-limit";
 import { authMiddleware } from "../middleware/auth.middleware";
 import { breakdownGoal } from "../controllers/ai.controller";
 
+import { suggestPriorities } from "../controllers/priority.controller";
+
 const router = Router();
 
 const aiLimiter = rateLimit({
@@ -24,6 +26,13 @@ router.post(
   authMiddleware,
   aiLimiter,
   breakdownGoal
+);
+
+router.post(
+  "/priorities",
+  authMiddleware,
+  aiLimiter,
+  suggestPriorities
 );
 
 export default router;
