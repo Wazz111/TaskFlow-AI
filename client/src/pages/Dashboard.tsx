@@ -9,6 +9,7 @@ import { api } from "../services/api";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import AITaskBreakdown from "../components/AITaskBreakdown";
+import AIPrioritySuggestions from "../components/AIPrioritySuggestions";
 
 
 type TaskStatus =
@@ -533,6 +534,13 @@ function Dashboard() {
       <main className="dashboard-content">
         {/* AI TASK BREAKDOWN */}
         <AITaskBreakdown onTasksSaved={loadTasks} />
+
+        {/* AI PRIORITY SUGGESTIONS */}
+        <AIPrioritySuggestions
+          tasks={tasks}
+          onTasksUpdated={loadTasks}
+        />
+
         {/* CREATE TASK */}
         <section className="dashboard-section">
           <div className="section-heading">
