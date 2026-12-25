@@ -37,6 +37,10 @@ model User {
   emailVerificationExpiresAt   DateTime?
   emailVerificationLastSentAt  DateTime?
 
+  passwordResetTokenHash   String?   @unique
+  passwordResetExpiresAt   DateTime?
+  passwordResetLastSentAt  DateTime?
+
   tasks     Task[]
 
   createdAt DateTime @default(now())

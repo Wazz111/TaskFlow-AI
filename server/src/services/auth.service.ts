@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import type { User } from "@prisma/client";
 
 import {
   createEmailVerificationExpiry,
@@ -6,7 +7,16 @@ import {
   hashEmailVerificationToken,
 } from "../utils/emailVerification";
 
-import { sendVerificationEmail } from "./email.service";
+import {
+  sendVerificationEmail,
+  sendPasswordResetEmail,
+} from "./email.service";
+
+import {
+  generatePasswordResetToken,
+  hashPasswordResetToken,
+  createPasswordResetExpiry,
+} from "../utils/passwordReset";
 
 import prisma from "../config/database";
 import { signToken } from "../utils/jwt";
@@ -18,32 +28,26 @@ import {
   LoginInput,
   VerifyEmailInput,
   ResendVerificationInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
 } from "../validators/auth.validator";
 
 const SALT_ROUNDS = 10;
 
-const sanitizeUser = (user: {
-  id: string;
-  name: string;
-  email: string;
-  password: string;
-  avatar: string | null;
-  role: string;
-  emailVerified: boolean;
-  emailVerificationTokenHash: string | null;
-  emailVerificationExpiresAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
-}) => {
-  const {
-    password,
-    emailVerificationTokenHash,
-    emailVerificationExpiresAt,
-    ...safeUser
-  } = user;
 
-  return safeUser;
+const sanitizeUser = (user: User) => {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    avatar: user.avatar,
+    role: user.role,
+    emailVerified: user.emailVerified,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
 };
+
 
 const normalizeEmail = (email: string) => {
   return email.trim().toLowerCase();
@@ -355,4 +359,163 @@ export const resendUserVerificationEmail = async (
   }
 
   return { message: RESEND_MESSAGE };
+};
+
+
+const PASSWORD_RESET_COOLDOWN_MS = 60 * 1000;
+
+const PASSWORD_RESET_MESSAGE =
+  "If an account exists with this email, a password-reset link will be sent if eligible.";
+
+export const requestPasswordReset = async (
+  data: ForgotPasswordInput
+) => {
+  const email = normalizeEmail(data.email);
+
+  const user = await prisma.user.findFirst({
+    where: {
+      email: {
+        equals: email,
+        mode: "insensitive",
+      },
+    },
+  });
+
+  if (!user) {
+    return { message: PASSWORD_RESET_MESSAGE };
+  }
+
+  const now = new Date();
+
+  const cooldownCutoff = new Date(
+    now.getTime() - PASSWORD_RESET_COOLDOWN_MS
+  );
+
+  const resetToken = generatePasswordResetToken();
+  const tokenHash = hashPasswordResetToken(resetToken);
+
+  // Atomically enforce the resend cooldown.
+  const updated = await prisma.user.updateMany({
+    where: {
+      id: user.id,
+      OR: [
+        { passwordResetLastSentAt: null },
+        {
+          passwordResetLastSentAt: {
+            lte: cooldownCutoff,
+          },
+        },
+      ],
+    },
+    data: {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: createPasswordResetExpiry(),
+      passwordResetLastSentAt: now,
+    },
+  });
+
+  if (updated.count === 0) {
+    return { message: PASSWORD_RESET_MESSAGE };
+  }
+
+  try {
+    const clientUrl = process.env.CLIENT_URL;
+
+    if (!clientUrl) {
+      throw new Error("CLIENT_URL is not configured");
+    }
+
+    const resetUrl = new URL("/reset-password", clientUrl);
+    resetUrl.searchParams.set("token", resetToken);
+
+    await sendPasswordResetEmail({
+      email: user.email,
+      name: user.name,
+      resetUrl: resetUrl.toString(),
+    });
+  } catch (error) {
+    console.error("Password-reset email failed:", error);
+
+    // Restore the prior token if the email request failed.
+    try {
+      await prisma.user.updateMany({
+        where: {
+          id: user.id,
+          passwordResetTokenHash: tokenHash,
+        },
+        data: {
+          passwordResetTokenHash:
+            user.passwordResetTokenHash,
+          passwordResetExpiresAt:
+            user.passwordResetExpiresAt,
+          passwordResetLastSentAt:
+            user.passwordResetLastSentAt,
+        },
+      });
+    } catch (rollbackError) {
+      console.error(
+        "Password-reset rollback failed:",
+        rollbackError
+      );
+    }
+  }
+
+  return { message: PASSWORD_RESET_MESSAGE };
+};
+
+export const resetUserPassword = async (
+  data: ResetPasswordInput
+) => {
+  const tokenHash = hashPasswordResetToken(data.token);
+  const now = new Date();
+
+  const user = await prisma.user.findUnique({
+    where: {
+      passwordResetTokenHash: tokenHash,
+    },
+  });
+
+  if (
+    !user ||
+    !user.passwordResetExpiresAt ||
+    user.passwordResetExpiresAt <= now
+  ) {
+    throw new ApiError(
+      400,
+      "Invalid or expired password-reset link"
+    );
+  }
+
+  const hashedPassword = await bcrypt.hash(
+    data.password,
+    SALT_ROUNDS
+  );
+
+  // Atomically consume the token, preventing reuse.
+  const updated = await prisma.user.updateMany({
+    where: {
+      id: user.id,
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: {
+        gt: new Date(),
+      },
+    },
+    data: {
+      password: hashedPassword,
+      passwordResetTokenHash: null,
+      passwordResetExpiresAt: null,
+      passwordResetLastSentAt: null,
+    },
+  });
+
+  if (updated.count !== 1) {
+    throw new ApiError(
+      400,
+      "Invalid or expired password-reset link"
+    );
+  }
+
+  return {
+    message: "Password reset successfully",
+  };
 };

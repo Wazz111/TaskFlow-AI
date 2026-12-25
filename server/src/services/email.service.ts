@@ -92,3 +92,43 @@ interface VerificationEmailOptions {
 
     return data;
   };
+
+
+interface PasswordResetEmailOptions {
+  email: string;
+  name: string;
+  resetUrl: string;
+}
+
+export const sendPasswordResetEmail = async ({
+  email,
+  name,
+  resetUrl,
+}: PasswordResetEmailOptions) => {
+  const resend = getEmailClient();
+
+  const { data, error } = await resend.emails.send({
+    from: getSender(),
+    to: email,
+    subject: "Reset your TaskFlow-AI password",
+    text: `Hi ${name},
+
+We received a request to reset your TaskFlow-AI password.
+
+Use this link to create a new password:
+
+${resetUrl}
+
+This link expires in 30 minutes and can only be used once.
+
+If you did not request a password reset, ignore this email.`,
+  });
+
+  if (error) {
+    throw new Error(
+      `Failed to send password-reset email: ${error.message}`
+    );
+  }
+
+  return data;
+};
