@@ -81,6 +81,12 @@ function Login() {
             />
           </div>
 
+          <p className="auth-switch">
+            <Link to="/forgot-password">
+              Forgot Password?
+            </Link>
+          </p>
+
           <button
             className="auth-button"
             type="submit"
